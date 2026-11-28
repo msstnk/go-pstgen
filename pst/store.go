@@ -2,6 +2,7 @@ package pst
 
 import (
 	"crypto/md5"
+	"crypto/sha256"
 	"encoding/hex"
 	"strings"
 	"time"
@@ -369,7 +370,7 @@ func (s *Store) AddMessage(f *Folder, m *Message) {
 		props = append(props, PStr(0x6619, pre))
 	}
 	if a := m.Appt; a != nil {
-		props = append(props, apptProps(a)...)
+		props = append(props, apptProps(a, m)...)
 	}
 	chunks := buildPCSized(props, sc, 0x0E08, func(heap int) int32 {
 		size = int32(w.dataBytes-start) + int32(heap)
@@ -520,22 +521,72 @@ func (s *Store) Close() error {
 // Abort closes an unfinished file.
 func (s *Store) Abort() { s.w.Abort() }
 
-// apptProps are the named properties of a single (non-recurring) meeting organized by the sender and accepted,
-// that is shown as busy, with no reminder.
-func apptProps(a *Appointment) []Prop {
+// apptProps are the properties of a single (non-recurring) meeting organized by the sender and accepted, that is shown as busy,
+// with no reminder. The set follows the calendar items of a Purview export: besides the times it has the meeting's
+// GlobalObjectId, the time zone (UTC, as all times are) and the usual defaults of the sequence, proposal and recurrence fields.
+func apptProps(a *Appointment, m *Message) []Prop {
 	start, end := FileTime(a.Start), FileTime(a.End)
+	goid := globalObjectID(m)
 	return []Prop{
 		PTime(0x0060, start), PTime(0x0061, end), // PidTagStartDate, PidTagEndDate
+		PBool(0x0063, true),   // PidTagResponseRequested
+		PInt32(0x1080, 0x402), // PidTagIconIndex: meeting
 		PTime(propApptStart, start), PTime(propApptEnd, end),
 		PTime(propClipStart, start), PTime(propClipEnd, end),
 		PTime(propCommonStart, start), PTime(propCommonEnd, end),
 		PInt32(propApptDuration, int32(a.End.Sub(a.Start)/time.Minute)),
 		PStr(propLocation, a.Location),
-		PInt32(propBusyStatus, 2), // olBusy
+		PInt32(propBusyStatus, 2),   // olBusy
+		PInt32(propIntendedBusy, 2), // olBusy
 		PBool(propRecurring, false), PBool(propApptSubType, false),
+		PInt32(propRecurrenceType, 0), PStr(propRecurPattern, ""),
+		PBool(propIsRecurring, false), PBool(propIsException, false),
 		PInt32(propApptStateFlags, 3), // asfMeeting | asfReceived
 		PInt32(propResponseStatus, 3), // respAccepted
 		PTime(propReplyTime, FileTime(a.Reply)),
-		PBool(propReminderSet, false), PInt32(propReminderDelta, 15),
+		PBool(propFInvited, true), PBool(propSendAsIcal, false),
+		PInt32(propApptSequence, 0), PInt32(propApptAuxFlags, 0), PInt32(propApptColor, 0),
+		PInt32(propProposalNumber, 0), PBool(propNotAllowPropos, false),
+		PInt32(propProposedDuration, 0), PBool(propCounterProposal, false),
+		PBin(propGlobalObjectID, goid), PBin(propCleanGOID, goid),
+		PStr(propTZDescription, utcDescription),
+		PBin(propTZStartDisplay, utcTimeZoneDefinition), PBin(propTZEndDisplay, utcTimeZoneDefinition),
+		PInt32(propConferencingType, 0), PStr(propDirectory, ""), PStr(propOrganizerAlias, ""), PInt32(propAutoStartWhen, 0),
+		PStr(propCollaborateDoc, ""), PStr(propNetShowURL, ""), PStr(propOnlinePassword, ""),
+		PBool(propReminderSet, false), PInt32(propReminderDelta, 15), PTime(propReminderTime, start),
+		PBool(propPrivate, false), PInt32(propSideEffects, 0x171),
 	}
+}
+
+const utcDescription = "(UTC) Coordinated Universal Time"
+
+// utcTimeZoneDefinition is the TimeZoneDefinition ([MS-OXOCAL] 2.2.1.1) of the key name "UTC": the header, then one TZRule
+// ([MS-OXOCAL] 2.2.1.2) that has no bias and no daylight saving time. The 14 bytes after the year are copied from Outlook's.
+var utcTimeZoneDefinition = func() []byte {
+	key := UTF16LE("UTC")
+	b := []byte{2, 1}
+	b = le.AppendUint16(b, uint16(2+2+len(key)+2)) // cbHeader: wFlags, cchKeyName, KeyName, cRules
+	b = le.AppendUint16(b, 2)                      // TZDEFINITION_FLAG_VALID_KEYNAME
+	b = le.AppendUint16(b, uint16(len(key)/2))
+	b = append(b, key...)
+	b = le.AppendUint16(b, 1) // cRules
+	b = append(b, 2, 1)       // TZRule: major and minor version
+	b = le.AppendUint16(b, 62)
+	b = le.AppendUint16(b, 2)    // TZRULE_FLAG_EFFECTIVE_TZREG
+	b = le.AppendUint16(b, 1601) // wYear: effective from the epoch
+	b = append(b, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+	b = append(b, make([]byte, 12+32)...) // lBias, lStandardBias, lDaylightBias and the two SYSTEMTIMEs, all zero
+	return b
+}()
+
+// globalObjectID is the PidLidGlobalObjectId ([MS-OXOCAL] 2.2.4.2) of the meeting; PidLidCleanGlobalObjectId is the same, as the
+// meeting is not an exception. The UID is derived from the Message-ID, so the same message always gets the same ID.
+func globalObjectID(m *Message) []byte {
+	uid := sha256.Sum256([]byte(m.MessageID))
+	b := []byte{0x04, 0x00, 0x00, 0x00, 0x82, 0x00, 0xE0, 0x00, 0x74, 0xC5, 0xB7, 0x10, 0x1A, 0x82, 0xE0, 0x08} // vCal-Uid ByteArrayID
+	b = append(b, 0, 0, 0, 0)                                                                                   // InstanceDate: not an exception
+	b = le.AppendUint64(b, uint64(FileTime(m.Submit)))                                                          // CreationTime
+	b = append(b, make([]byte, 8)...)                                                                           // reserved
+	b = le.AppendUint32(b, 16)
+	return append(b, uid[:16]...)
 }

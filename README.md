@@ -263,7 +263,7 @@ Top of Personal Folders
 
 Each message lands in a random folder according to the weights above, and inside a folder the messages are sorted oldest first (`Calendar`: by start time).
 
-`Calendar` (`IPF.Appointment`) holds single, non-recurring meetings (`IPM.Appointment`, shown as busy, already accepted) organized by the sender, with To / Cc as the attendees. Each starts on the half hour between 01:00 and 23:00 UTC and ends by midnight; the length is 30, 60 or 120 minutes (30% / 65% / 5%). The location is a random string. The size, subject, body, people and attachments follow the same rules as mail, and the item is created 1 hour to 14 days before it starts (never after `end_date`).
+`Calendar` (`IPF.Appointment`) holds single, non-recurring meetings (`IPM.Appointment`, shown as busy, already accepted) organized by the sender, with To / Cc as the attendees. Each starts on the half hour between 01:00 and 23:00 UTC and ends by midnight; the length is 30, 60 or 120 minutes (30% / 65% / 5%). The location is a random string. Like a calendar item in a Purview export, it also carries a GlobalObjectId, a UTC time zone and the usual default sequence, proposal and recurrence fields. The size, subject, body, people and attachments follow the same rules as mail, and the item is created 1 hour to 14 days before it starts (never after `end_date`).
 
 **Splitting**
 
@@ -314,10 +314,9 @@ Each message lands in a random folder according to the weights above, and inside
 | Generating PST files on Linux | Verified |
 | Generating PST files on Windows | Verified |
 | Importing the generated files in the Outlook for Microsoft 365 client | Verified |
-| Microsoft Purview (PST import) | Not verified yet |
+| Microsoft Purview (PST import) | Partially verified |
 | `go-pstprune` output passes the repository's strict PST verifier (generated files and an Outlook-created PST) | Verified |
 | A 1 GB `go-pstprune` output opened and closed in the Outlook client (one file) | Verified |
-| `go-pstprune` output imported by a migration tool | Not verified yet |
 
 The verifier in this repository checks the files go-pstgen generates, an Outlook-created reference PST and, once, a pruned file that Outlook had opened and saved. Passing it does not mean Outlook or a migration tool will accept the file. Outlook's own output also departs from the letter of the spec in places (for example, the padding after HNPAGEMAP can exceed the 0 to 63 bytes the spec describes), so the verifier does not enforce rules the spec does not state. It checks conformance as this project reads the spec, not acceptance by every consumer.
 
